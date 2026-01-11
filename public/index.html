@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Playground</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+  </head>
+  <body class="min-h-svh flex">
+    <div
+      id="cursors-container"
+      class="fixed inset-0 pointer-events-none z-50"
+    ></div>
+    <canvas id="canvas" class="border-2 border-black flex-1"> </canvas>
+    <div class="flex flex-col items-center py-10 border-l border-gray-300 pl-4">
+      <div class="flex flex-col items-center py-4 text-center">
+        <h1>Socket.io Playground</h1>
+        <h3 id="member"></h3>
+        <button
+          id="toggle-btn"
+          class="border border-black border-2 px-3 py-2 rounded-lg"
+        >
+          Disconnect
+        </button>
+      </div>
+      <form id="form" action="">
+        <input
+          class="px-3 py-2 outline-2 rounded-lg"
+          id="message-input"
+          type="text"
+          autocomplete="off"
+          placeholder="Enter message"
+        />
+        <button class="border border-black border-2 px-3 py-2 rounded-lg">
+          Send
+        </button>
+      </form>
+
+      <div id="coords" class="mb-2 text-sm text-gray-600"></div>
+      <div id="userCoords" class="mb-2 text-sm text-gray-600"></div>
+      <ul id="messages" class="p-4"></ul>
+    </div>
+  </body>
+
+  <!-- Load socket.io client library first -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    // Now io is defined
+    const socket = io();
+    const form = document.getElementById("form");
+    const messageInput = document.getElementById("message-input");
+    const allMessages = document.getElementById("messages");
+    const member = document.getElementById("member");
+    const coords = document.getElementById("coords");
+    const userCoords = document.getElementById("userCoords");
+    const toggleButton = document.getElementById("toggle-btn");
+    const userCoordItems = {}; // track li by socket id
+    const userCursors = {}; // track cursor elements by socket id
+    const cursorsContainer = document.getElementById("cursors-container");
+
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    let isDrawing = false;
+
+    // Set canvas size to match its display size
+    function resizeCanvas() {
+      canvas.width = canvas.offsetWidth;
+      canvas.height = canvas.offsetHeight;
+    }
+
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
+
+    // Start drawing
+    canvas.addEventListener("mousedown", (e) => {
+      isDrawing = true;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      socket.emit("canvas-draw", { type: "start", x, y });
+    });
+
+    // Draw and emit
+    canvas.addEventListener("mousemove", (e) => {
+      if (!isDrawing) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      socket.emit("canvas-draw", { type: "draw", x, y });
+    });
+
+    // Stop drawing
+    canvas.addEventListener("mouseup", () => {
+      isDrawing = false;
+      socket.emit("canvas-draw", { type: "end" });
+    });
+
+    canvas.addEventListener("mouseleave", () => {
+      isDrawing = false;
+    });
+
+    // Receive drawing from other users
+    socket.on("canvas-draw", ({ id, type, x, y }) => {
+      // Handle remote drawing here
+      // You'll need to track each user's path separately
+      if (id === socket.id) return; // Ignore own drawing
+
+      if (type === "start") {
+        userPaths[id] = { x, y };
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+      } else if (type === "draw") {
+        ctx.lineTo(x, y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+      } else if (type === "end") {
+        delete userPaths[id];
+      }
+    });
+
+    // Generate random color for each user
+    function getRandomColor() {
+      const colors = [
+        "#e74c3c",
+        "#3498db",
+        "#2ecc71",
+        "#9b59b6",
+        "#f39c12",
+        "#1abc9c",
+      ];
+      return colors[Math.floor(Math.random() * colors.length)];
+    }
+
+    // Create cursor element for a user
+    function createCursor(id) {
+      const cursor = document.createElement("div");
+      cursor.id = `cursor-${id}`;
+      cursor.innerHTML = `
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="${getRandomColor()}">
+          <path d="M5.5 3.21V20.8c0 .45.54.67.85.35l4.86-4.86a.5.5 0 0 1 .35-.15h6.87c.48 0 .72-.58.38-.92L5.94 2.85a.5.5 0 0 0-.44.36z"/>
+        </svg>
+        <span class="absolute left-5 top-4 bg-gray-800 text-white text-xs px-2 py-1 rounded whitespace-nowrap">${id.slice()}</span>
+      `;
+      cursor.className = "absolute transition-all duration-75 ease-out";
+      cursorsContainer.appendChild(cursor);
+      return cursor;
+    }
+
+    window.addEventListener("mousemove", (e) => {
+      const { clientX, clientY } = e;
+      socket.emit("user-coords", { x: clientX, y: clientY });
+    });
+
+    socket.on("user-coords", ({ id, x, y }) => {
+      // Don't show own cursor
+      if (id === socket.id) return;
+
+      // Create cursor if it doesn't exist
+      if (!userCursors[id]) {
+        userCursors[id] = createCursor(id);
+      }
+
+      // Update cursor position
+      userCursors[id].style.left = `${x}px`;
+      userCursors[id].style.top = `${y}px`;
+    });
+
+    // Remove cursor when user disconnects
+    socket.on("user-disconnected", (id) => {
+      if (userCursors[id]) {
+        userCursors[id].remove();
+        delete userCursors[id];
+      }
+    });
+
+    // canvas.addEventListener("")
+
+    toggleButton.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (socket.connected) {
+        toggleButton.innerText = "Connect";
+        socket.disconnect();
+      } else {
+        toggleButton.innerText = "Disconnect";
+        socket.connect();
+      }
+    });
+
+    socket.on("message", (message) => {
+      const li = document.createElement("li");
+      li.textContent = message;
+      allMessages.appendChild(li);
+      window.scrollTo(0, document.body.scrollHeight);
+    });
+
+    socket.on("member-count", (count) => {
+      member.textContent = `Members: ${count}`;
+    });
+
+    socket.on("user-status", (userMessage) => {
+      const li = document.createElement("li");
+      li.textContent = userMessage;
+      li.style.color = "blue";
+      li.style.fontStyle = "italic";
+      li.textContent = userMessage;
+      allMessages.appendChild(li);
+      window.scrollTo(0, document.body.scrollHeight);
+    });
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (messageInput.value) {
+        console.log(messageInput.value);
+        socket.emit("user-message", messageInput.value);
+        messageInput.value = "";
+      }
+    });
+  </script>
+</html>
